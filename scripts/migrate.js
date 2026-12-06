@@ -1,7 +1,16 @@
 
 const path = require("path");
 
-// Load environment variables before creating database pools.
+// Read the migration target before loading environment validation.
+const target = process.argv[2];
+
+// Staging migrations must use staging-specific environment validation,
+// even when NODE_ENV is production.
+if (target === "staging") {
+  process.env.FEEPING_RUNTIME_TARGET = "staging";
+}
+
+// Load environment variables and validate the active runtime.
 require("../src/config/env");
 
 const createStagingPool = require("../src/infrastructure/database/createStagingPool");
@@ -40,8 +49,6 @@ function createMigrationPool(target) {
 }
 
 async function migrate() {
-  const target = process.argv[2];
-
   if (!target) {
     throw new Error(
       "Migration target required. Use: npm run migrate:test, npm run migrate:staging, npm run migrate:production, or npm run migrate development",

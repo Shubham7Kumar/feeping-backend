@@ -1,3 +1,4 @@
+
 const { z } = require("zod");
 require("dotenv").config();
 
@@ -7,13 +8,13 @@ const envSchema = z
 
     PORT: z.coerce.number().int().positive().default(5000),
 
-    DATABASE_URL: z.string().min(1),
-
-    // Separate production database URL, used only by production migrations.
+    DATABASE_URL: z.string().min(1).optional(),
     PRODUCTION_DATABASE_URL: z.string().url().optional(),
-
     TEST_DATABASE_URL: z.string().url().optional(),
     STAGING_DATABASE_URL: z.string().url().optional(),
+
+    // Used only by the dedicated staging launcher.
+    FEEPING_RUNTIME_TARGET: z.enum(["staging"]).optional(),
 
     FRONTEND_URL: z.string().url(),
 
@@ -27,7 +28,6 @@ const envSchema = z
       .default(30),
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
 
-    // WhatsApp provider configuration
     WHATSAPP_PROVIDER: z.enum(["disabled", "mock", "meta"]).default("disabled"),
 
     META_PHONE_NUMBER_ID: z.string().min(1).optional(),
@@ -47,6 +47,33 @@ const envSchema = z
     WHATSAPP_TEMPLATE_LANGUAGE: z.string().min(2).default("en_IN"),
   })
   .superRefine((values, ctx) => {
+    // Validate the database URL required by the active runtime.
+    if (values.FEEPING_RUNTIME_TARGET === "staging") {
+      if (!values.STAGING_DATABASE_URL) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["STAGING_DATABASE_URL"],
+          message: "STAGING_DATABASE_URL is required for staging runtime",
+        });
+      }
+    } else if (values.NODE_ENV === "production") {
+      if (!values.PRODUCTION_DATABASE_URL) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["PRODUCTION_DATABASE_URL"],
+          message: "PRODUCTION_DATABASE_URL is required in production",
+        });
+      }
+    } else if (values.NODE_ENV === "development") {
+      if (!values.DATABASE_URL) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["DATABASE_URL"],
+          message: "DATABASE_URL is required in development",
+        });
+      }
+    }
+
     if (values.WHATSAPP_PROVIDER === "meta") {
       const requiredFields = [
         "META_PHONE_NUMBER_ID",
@@ -66,7 +93,6 @@ const envSchema = z
       }
     }
 
-    // Webhook configuration is independent of sending provider.
     if (
       Boolean(values.META_APP_SECRET) !==
       Boolean(values.META_WEBHOOK_VERIFY_TOKEN)

@@ -15,8 +15,8 @@ if (!["api", "worker"].includes(target)) {
 // This validation does not open a database connection.
 createStagingPool.validate();
 
-// Override before importing application modules.
-process.env.DATABASE_URL = process.env.STAGING_DATABASE_URL;
+// Explicitly mark this process as staging before importing application code.
+process.env.FEEPING_RUNTIME_TARGET = "staging";
 
 // Never send real WhatsApp messages from staging.
 process.env.WHATSAPP_PROVIDER = "mock";
