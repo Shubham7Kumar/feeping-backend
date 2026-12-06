@@ -317,4 +317,48 @@ describe("StudentService PostgreSQL integration", () => {
       code: "STUDENT_NOT_FOUND",
     });
   });
+
+  test("rejects creating duplicate admission numbers within the organization", async () => {
+    await studentService.createStudent(
+      {
+        name: "Rahul",
+        admissionNumber: "ADM-CREATE-101",
+      },
+      organizationId,
+    );
+
+    await expect(
+      studentService.createStudent(
+        {
+          name: "Priya",
+          admissionNumber: "ADM-CREATE-101",
+        },
+        organizationId,
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: "ADMISSION_NUMBER_ALREADY_EXISTS",
+    });
+  });
+
+  test("allows the same admission number in different organizations", async () => {
+    await studentService.createStudent(
+      {
+        name: "Rahul",
+        admissionNumber: "ADM-SHARED-101",
+      },
+      organizationId,
+    );
+
+    const student = await studentService.createStudent(
+      {
+        name: "Priya",
+        admissionNumber: "ADM-SHARED-101",
+      },
+      otherOrganizationId,
+    );
+
+    expect(student.admission_number).toBe("ADM-SHARED-101");
+    expect(student.organization_id).toBe(otherOrganizationId);
+  });
 });

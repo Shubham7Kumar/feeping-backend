@@ -117,15 +117,15 @@ class PaymentService {
         }
 
         // 5. Calculate outstanding balance exactly.
-        const effectivePaid =
-          await this.paymentRepository.getEffectivePaidAmount(
+        const recordedPaid =
+          await this.paymentRepository.getRecordedPaidAmount(
             invoiceId,
             user.organizationId,
             client,
           );
 
         const outstanding =
-          toCents(invoice.amount_due) - toCents(effectivePaid);
+          toCents(invoice.amount_due) - toCents(recordedPaid);
 
         const requestedAmount = toCents(normalizedAmount);
 
@@ -251,6 +251,47 @@ class PaymentService {
         alreadyProcessed: true,
       };
     }
+  }
+
+  async getReceipt(paymentId, user) {
+    if (!user?.organizationId || !user?.id) {
+      throw new AppError(
+        "Authentication required",
+        401,
+        "AUTHENTICATION_REQUIRED",
+      );
+    }
+
+    // Validate UUID before sending it to PostgreSQL.
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    if (!uuidRegex.test(paymentId || "")) {
+      throw new AppError("Invalid payment ID", 400, "INVALID_PAYMENT_ID");
+    }
+
+    const receipt = await this.paymentRepository.findReceiptForPayment(
+      paymentId,
+      user.organizationId,
+    );
+
+    if (!receipt) {
+      throw new AppError("Payment receipt not found", 404, "PAYMENT_NOT_FOUND");
+    }
+
+    return { receipt };
+  }
+
+  async listPayments(filters, user) {
+    if (!user?.organizationId || !user?.id) {
+      throw new AppError(
+        "Authentication required",
+        401,
+        "AUTHENTICATION_REQUIRED",
+      );
+    }
+
+    return this.paymentRepository.findAll(user.organizationId, filters);
   }
 
   verifyIdempotency(existingPayment, requestFingerprint) {

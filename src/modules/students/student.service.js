@@ -25,11 +25,28 @@ class StudentService {
       );
     }
 
-    return this.studentRepository.create({
-      ...data,
-      name,
-      organizationId,
-    });
+    try {
+      return await this.studentRepository.create({
+        ...data,
+        name,
+        organizationId,
+      });
+    } catch (error) {
+      // PostgreSQL 23505 = unique constraint violation.
+      if (
+        error.code === "23505" &&
+        error.constraint === "students_organization_id_admission_number_key"
+      ) {
+        throw new AppError(
+          "Admission number already exists in this organization",
+          409,
+          "ADMISSION_NUMBER_ALREADY_EXISTS",
+        );
+      }
+
+      // Do not hide unexpected database errors.
+      throw error;
+    }
   }
 
   async getStudentById(id, organizationId) {
@@ -51,7 +68,6 @@ class StudentService {
   }
 
   async getStudents(organizationId, filters = {}) {
-    console.log("OrganizationId", organizationId);
     if (!organizationId) {
       throw new AppError(
         "Organization context is required",

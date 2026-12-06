@@ -1,4 +1,3 @@
-
 const { randomUUID } = require("node:crypto");
 
 class MockWhatsAppProvider {
@@ -13,9 +12,6 @@ class MockWhatsAppProvider {
 
     console.log("[MOCK WHATSAPP] Receipt accepted:", {
       providerMessageId,
-      studentName,
-      receiptNumber: receipt.receiptNumber,
-      amount: receipt.amount,
     });
 
     return { providerMessageId };

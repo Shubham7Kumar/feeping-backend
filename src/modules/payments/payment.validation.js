@@ -22,6 +22,31 @@ const createPaymentSchema = z
   })
   .strict();
 
+  const paymentListQuerySchema = z
+  .object({
+    page: z.coerce.number().int().positive().default(1),
+
+    limit: z.coerce.number().int().positive().max(100).default(20),
+
+    search: z.string().trim().min(1).max(100).optional(),
+
+    paymentMethod: z.enum(["cash", "upi", "bank_transfer"]).optional(),
+
+    from: z.iso.date().optional(),
+
+    to: z.iso.date().optional(),
+  })
+  .strict()
+  .refine(
+    (filters) => !filters.from || !filters.to || filters.from <= filters.to,
+    {
+      message: "'from' date must be before or equal to 'to' date",
+      path: ["from"],
+    },
+  );
+
+
 module.exports = {
   createPaymentSchema,
+  paymentListQuerySchema
 };

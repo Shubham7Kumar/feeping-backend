@@ -5,6 +5,7 @@ const {
   createInvoiceSchema,
   updateInvoiceSchema,
   invoiceListQuerySchema,
+  invoiceIdParamsSchema,
 } = require("./invoice.validation");
 
 function createInvoiceRoutes(invoiceController, authenticate) {
@@ -29,12 +30,14 @@ function createInvoiceRoutes(invoiceController, authenticate) {
   router.get(
     "/:id",
     authorize("owner", "admin"),
+    validate(invoiceIdParamsSchema, "params"),
     invoiceController.getInvoiceById,
   );
 
   router.patch(
     "/:id",
     authorize("owner", "admin"),
+    validate(invoiceIdParamsSchema, "params"),
     validate(updateInvoiceSchema),
     invoiceController.updateInvoice,
   );
@@ -42,6 +45,7 @@ function createInvoiceRoutes(invoiceController, authenticate) {
   router.post(
     "/:id/cancel",
     authorize("owner", "admin"),
+    validate(invoiceIdParamsSchema, "params"),
     invoiceController.cancelInvoice,
   );
 

@@ -86,7 +86,27 @@ class PaymentRepository {
   }
 
   async generateReceiptNumber(organizationId, client) {
-    const query = `
+    // Get the persistent prefix belonging to this organization.
+    const organizationQuery = `
+    SELECT receipt_prefix
+    FROM organizations
+    WHERE id = $1
+    LIMIT 1
+  `;
+
+    const organizationResult = await client.query(organizationQuery, [
+      organizationId,
+    ]);
+
+    const organization = organizationResult.rows[0];
+
+    if (!organization) {
+      throw new Error("Organization not found for receipt generation.");
+    }
+
+    // Increment the existing organization-specific counter.
+    // PostgreSQL handles concurrent increments safely.
+    const counterQuery = `
     INSERT INTO organization_receipt_counters (
       organization_id,
       last_number
@@ -102,11 +122,11 @@ class PaymentRepository {
     RETURNING last_number
   `;
 
-    const result = await client.query(query, [organizationId]);
+    const counterResult = await client.query(counterQuery, [organizationId]);
 
-    const number = result.rows[0].last_number;
+    const number = counterResult.rows[0].last_number;
 
-    return `FP-${String(number).padStart(6, "0")}`;
+    return `${organization.receipt_prefix}-${String(number).padStart(6, "0")}`;
   }
 
   async create(paymentData, client) {
@@ -232,7 +252,34 @@ class PaymentRepository {
     return result.rows[0]?.effective_amount ?? null;
   }
 
-  async findReceiptDetails(paymentId, invoiceId, organizationId, client = this.pool) {
+  async getRecordedPaidAmount(invoiceId, organizationId, client) {
+    const query = `
+    SELECT
+      COALESCE(SUM(p.amount), 0) AS recorded_paid
+    FROM payments p
+    WHERE p.invoice_id = $1
+      AND p.organization_id = $2
+  `;
+
+    const result = await client.query(query, [invoiceId, organizationId]);
+
+    return result.rows[0]?.recorded_paid ?? "0.00";
+  }
+
+  //   Why separate methods?
+  //  - getRecordedPaidAmount() → active MVP payment flow.
+  //  - getEffectivePaidAmount() → dormant adjustment workflow.
+  //  - No accidental coupling between future adjustment functionality and current payment recording.
+
+
+  // Existing method: Used by the WhatsApp worker.
+  // Keep its original signature unchanged.
+  async findReceiptDetails(
+    paymentId,
+    invoiceId,
+    organizationId,
+    client = this.pool,
+  ) {
     const query = `
       SELECT
         p.id AS payment_id,
@@ -262,6 +309,157 @@ class PaymentRepository {
     return result.rows[0] || null;
   }
 
+  // New method: Used by the receipt retrieval API.
+  async findReceiptForPayment(paymentId, organizationId, client = this.pool) {
+    const query = `
+      SELECT
+        p.id AS payment_id,
+        p.organization_id,
+        p.invoice_id,
+        p.receipt_number,
+        p.amount,
+        p.payment_method,
+        p.received_at,
+
+        i.description AS invoice_description,
+
+        s.id AS student_id,
+        s.name AS student_name,
+        s.admission_number,
+        s.parent_name,
+
+        o.name AS organization_name
+
+      FROM payments p
+
+      INNER JOIN fee_invoices i
+        ON i.id = p.invoice_id
+       AND i.organization_id = p.organization_id
+
+      INNER JOIN students s
+        ON s.id = i.student_id
+       AND s.organization_id = i.organization_id
+
+      INNER JOIN organizations o
+        ON o.id = p.organization_id
+
+      WHERE p.id = $1
+        AND p.organization_id = $2
+
+      LIMIT 1
+    `;
+
+    const result = await client.query(query, [paymentId, organizationId]);
+
+    return result.rows[0] || null;
+  }
+
+  async findAll(organizationId, filters) {
+    const { page = 1, limit = 20, search, paymentMethod, from, to } = filters;
+
+    const conditions = ["p.organization_id = $1"];
+    const values = [organizationId];
+
+    const addCondition = (condition, value) => {
+      values.push(value);
+      conditions.push(condition.replace("?", `$${values.length}`));
+    };
+
+    // Search student name or receipt number.
+    // Escape SQL LIKE wildcards so user input is treated literally.
+
+    if (search) {
+      const escapedSearch = search.replace(/[\\%_]/g, "\\$&");
+
+      values.push(`%${escapedSearch}%`);
+
+      const parameter = `$${values.length}`;
+
+      conditions.push(
+        `(s.name ILIKE ${parameter} ESCAPE '\\' OR p.receipt_number ILIKE ${parameter} ESCAPE '\\')`,
+      );
+    }
+
+    if (paymentMethod) {
+      addCondition("p.payment_method = ?", paymentMethod);
+    }
+
+    if (from) {
+      addCondition("p.received_at >= ?::date", from);
+    }
+
+    if (to) {
+      addCondition("p.received_at < (?::date + INTERVAL '1 day')", to);
+    }
+
+    const whereClause = conditions.join(" AND ");
+
+    const countQuery = `
+      SELECT COUNT(*) AS total
+      FROM payments p
+      INNER JOIN fee_invoices i
+        ON i.id = p.invoice_id
+       AND i.organization_id = p.organization_id
+      INNER JOIN students s
+        ON s.id = i.student_id
+       AND s.organization_id = i.organization_id
+      WHERE ${whereClause}
+    `;
+
+    const countResult = await this.pool.query(countQuery, values);
+    const total = Number(countResult.rows[0].total);
+
+    const offset = (page - 1) * limit;
+
+    const dataValues = [...values, limit, offset];
+
+    const dataQuery = `
+      SELECT
+        p.id,
+        p.organization_id,
+        p.invoice_id,
+        i.student_id,
+        p.receipt_number,
+        p.amount,
+        p.payment_method,
+        p.received_at,
+        i.description AS invoice_description,
+        s.name AS student_name,
+        s.admission_number
+
+      FROM payments p
+
+      INNER JOIN fee_invoices i
+        ON i.id = p.invoice_id
+       AND i.organization_id = p.organization_id
+
+      INNER JOIN students s
+        ON s.id = i.student_id
+       AND s.organization_id = i.organization_id
+
+      WHERE ${whereClause}
+
+      ORDER BY
+        p.received_at DESC,
+        p.created_at DESC,
+        p.id DESC
+
+      LIMIT $${values.length + 1}
+      OFFSET $${values.length + 2}
+    `;
+
+    const result = await this.pool.query(dataQuery, dataValues);
+
+    return {
+      payments: result.rows,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
 }
 
 module.exports = PaymentRepository;

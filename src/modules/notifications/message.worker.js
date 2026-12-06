@@ -1,3 +1,4 @@
+
 class MessageWorker {
   constructor({
     messageRepository,
@@ -345,8 +346,7 @@ class MessageWorker {
       throw error;
     }
 
-    // Always check the latest consent, not just the consent
-    // event referenced when the message was originally queued.
+    // Always check the latest consent.
     const consent = await this.consentRepository.findLatestConsent(
       organizationId,
       studentId,
@@ -411,37 +411,53 @@ class MessageWorker {
 
     if (!providerResult?.providerMessageId) {
       const error = new Error("WhatsApp provider did not return a message ID");
+
       error.deliveryUnknown = true;
-      error.retryable = true;
+      error.retryable = false;
+
       throw error;
     }
 
-    const markedSent = await this.messageRepository.markAsSent({
-      messageId: id,
-      workerId: this.workerId,
-      providerMessageId: providerResult.providerMessageId,
-    });
+    // Provider has accepted the message.
+    // Never send this message through normal retry after this point.
+    let markedSent = false;
+
+    try {
+      markedSent = await this.messageRepository.markAsSent({
+        messageId: id,
+        workerId: this.workerId,
+        providerMessageId: providerResult.providerMessageId,
+      });
+    } catch (error) {
+      console.error(
+        `Could not persist provider acceptance for message ${id}:`,
+        error,
+      );
+    }
 
     if (markedSent) {
       return "sent";
     }
 
     console.warn(
-      `Lease-based update failed for ${id}. Attempting provider acceptance recovery.`,
+      `Could not persist normal sent status for ${id}. Attempting acceptance recovery.`,
     );
 
-    const acceptanceRecorded =
-      await this.messageRepository.recordProviderAcceptance({
-        messageId: id,
-        workerId: this.workerId,
-        providerMessageId: providerResult.providerMessageId,
-      });
+    let acceptanceRecorded = false;
 
-    console.log("Provider acceptance recovery result:", {
-      messageId: id,
-      providerMessageId: providerResult.providerMessageId,
-      acceptanceRecorded,
-    });
+    try {
+      acceptanceRecorded =
+        await this.messageRepository.recordProviderAcceptance({
+          messageId: id,
+          workerId: this.workerId,
+          providerMessageId: providerResult.providerMessageId,
+        });
+    } catch (error) {
+      console.error(
+        `Provider acceptance recovery failed for message ${id}:`,
+        error,
+      );
+    }
 
     if (acceptanceRecorded) {
       console.warn(`Provider acceptance recovered for message ${id}`);

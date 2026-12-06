@@ -26,7 +26,7 @@ describe("PaymentService - recordPayment", () => {
     paymentRepository = {
       findByIdempotencyKey: jest.fn().mockResolvedValue(null),
       lockInvoice: jest.fn().mockResolvedValue(invoice),
-      getEffectivePaidAmount: jest.fn().mockResolvedValue("0.00"),
+      getRecordedPaidAmount: jest.fn().mockResolvedValue("0.00"),
       generateReceiptNumber: jest.fn().mockResolvedValue("FP-000001"),
       create: jest.fn().mockResolvedValue({
         id: "55555555-5555-4555-8555-555555555555",

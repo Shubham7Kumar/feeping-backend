@@ -45,7 +45,7 @@ async getInvoices(req, res, next) {
   async getInvoiceById(req, res, next) {
     try {
       const invoice = await this.invoiceService.getInvoiceById(
-        req.params.id,
+        req.validatedParams.id,
         req.user.organizationId,
       );
 
@@ -61,12 +61,12 @@ async getInvoices(req, res, next) {
   async updateInvoice(req, res, next) {
     try {
       const invoice = await this.invoiceService.updateInvoice(
-        req.params.id,
+        req.validatedParams.id,
         req.validatedBody,
         req.user,
       );
 
-      res.status(200).json({
+      return res.status(200).json({
         success: true,
         message: "Invoice updated successfully",
         data: invoice,
@@ -79,11 +79,11 @@ async getInvoices(req, res, next) {
   async cancelInvoice(req, res, next) {
     try {
       const invoice = await this.invoiceService.cancelInvoice(
-        req.params.id,
+        req.validatedParams.id,
         req.user,
       );
 
-      res.status(200).json({
+      return res.status(200).json({
         success: true,
         message: "Invoice cancelled successfully",
         data: invoice,

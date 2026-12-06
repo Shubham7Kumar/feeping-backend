@@ -1,4 +1,10 @@
-const cookieOptions = require("../../config/cookieOptions");
+
+const {
+  accessCookieOptions,
+  refreshCookieOptions,
+  clearAccessCookieOptions,
+  clearRefreshCookieOptions,
+} = require("../../config/cookieOptions");
 
 class AuthController {
   constructor(authService) {
@@ -6,8 +12,10 @@ class AuthController {
 
     this.register = this.register.bind(this);
     this.login = this.login.bind(this);
+    this.refresh = this.refresh.bind(this);
     this.logout = this.logout.bind(this);
     this.me = this.me.bind(this);
+    this.updateMe = this.updateMe.bind(this);
   }
 
   async register(req, res, next) {
@@ -28,7 +36,8 @@ class AuthController {
     try {
       const result = await this.authService.login(req.validatedBody);
 
-      res.cookie("accessToken", result.accessToken, cookieOptions);
+      res.cookie("accessToken", result.accessToken, accessCookieOptions);
+      res.cookie("refreshToken", result.refreshToken, refreshCookieOptions);
 
       return res.status(200).json({
         success: true,
@@ -42,9 +51,34 @@ class AuthController {
     }
   }
 
+  async refresh(req, res, next) {
+    try {
+      const result = await this.authService.refreshSession(
+        req.cookies?.refreshToken,
+      );
+
+      res.cookie("accessToken", result.accessToken, accessCookieOptions);
+      res.cookie("refreshToken", result.refreshToken, refreshCookieOptions);
+
+      return res.status(200).json({
+        success: true,
+        message: "Session refreshed successfully",
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async logout(req, res, next) {
     try {
-      res.clearCookie("accessToken", cookieOptions);
+      const refreshToken = req.cookies?.refreshToken;
+
+      if (refreshToken) {
+        await this.authService.logout(refreshToken);
+      }
+
+      res.clearCookie("accessToken", clearAccessCookieOptions);
+      res.clearCookie("refreshToken", clearRefreshCookieOptions);
 
       return res.status(200).json({
         success: true,
@@ -60,6 +94,23 @@ class AuthController {
       return res.status(200).json({
         success: true,
         data: { user: req.user },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async updateMe(req, res, next) {
+    try {
+      const user = await this.authService.updateProfile(
+        req.validatedBody,
+        req.user,
+      );
+
+      return res.status(200).json({
+        success: true,
+        message: "Profile updated successfully",
+        data: { user },
       });
     } catch (error) {
       next(error);

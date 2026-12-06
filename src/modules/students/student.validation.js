@@ -3,7 +3,7 @@ const { z } = require("zod");
 const createStudentSchema = z.object({
   name: z.string().trim().min(1).max(150),
 
-  admissionNumber: z.string().trim().max(50).optional(),
+  admissionNumber: z.string().trim().max(80).nullable().optional(),
 
   parentName: z.string().trim().max(150).optional(),
 

@@ -8,6 +8,10 @@ const envSchema = z
     PORT: z.coerce.number().int().positive().default(5000),
 
     DATABASE_URL: z.string().min(1),
+
+    // Separate production database URL, used only by production migrations.
+    PRODUCTION_DATABASE_URL: z.string().url().optional(),
+
     TEST_DATABASE_URL: z.string().url().optional(),
     STAGING_DATABASE_URL: z.string().url().optional(),
 
@@ -15,9 +19,16 @@ const envSchema = z
 
     JWT_ACCESS_SECRET: z.string().min(32),
     JWT_ACCESS_EXPIRES_IN: z.string().default("15m"),
+    JWT_REFRESH_TOKEN_TTL_DAYS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(90)
+      .default(30),
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
 
     // WhatsApp provider configuration
-    WHATSAPP_PROVIDER: z.enum(["mock", "meta"]).default("mock"),
+    WHATSAPP_PROVIDER: z.enum(["disabled", "mock", "meta"]).default("disabled"),
 
     META_PHONE_NUMBER_ID: z.string().min(1).optional(),
     META_ACCESS_TOKEN: z.string().min(1).optional(),

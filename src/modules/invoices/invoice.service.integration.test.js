@@ -35,31 +35,57 @@ describe("InvoiceService PostgreSQL integration", () => {
     ...overrides,
   });
 
-  async function createTestPayment() {
+  async function createTestPayment({
+    amount = "500.00",
+    paymentMethod = "upi",
+    receivedAt = new Date(),
+  } = {}) {
     return pool.query(
       `INSERT INTO payments (
-       organization_id,
-       invoice_id,
-       receipt_number,
-       amount,
-       payment_method,
-       received_at,
-       idempotency_key,
-       request_fingerprint,
-       recorded_by
-     )
-     VALUES ($1, $2, $3, $4, $5, NOW(), $6, $7, $8)
-     RETURNING *`,
+        organization_id,
+        invoice_id,
+        receipt_number,
+        amount,
+        payment_method,
+        received_at,
+        idempotency_key,
+        request_fingerprint,
+        recorded_by
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      RETURNING *`,
       [
         organizationId,
         invoiceId,
         `TEST-${randomUUID()}`,
-        "500.00",
-        "upi",
+        amount,
+        paymentMethod,
+        receivedAt,
         randomUUID(),
         randomUUID().replaceAll("-", "").padEnd(64, "0").slice(0, 64),
         userId,
       ],
+    );
+  }
+
+  async function createTestAdjustment({
+    paymentId,
+    amountDelta,
+    adjustmentType = "correction",
+    reason = "Integration test adjustment",
+  }) {
+    return pool.query(
+      `INSERT INTO payment_adjustments (
+        organization_id,
+        payment_id,
+        amount_delta,
+        adjustment_type,
+        reason,
+        created_by
+      )
+      VALUES ($1, $2, $3, $4, $5, $6)
+      RETURNING *`,
+      [organizationId, paymentId, amountDelta, adjustmentType, reason, userId],
     );
   }
 
@@ -123,43 +149,52 @@ describe("InvoiceService PostgreSQL integration", () => {
 
     await pool.query(
       `DELETE FROM payment_adjustments
-     WHERE organization_id = $1`,
+       WHERE organization_id = $1`,
       [organizationId],
     );
 
     await pool.query(
       `DELETE FROM payments
-     WHERE organization_id = $1`,
+       WHERE organization_id = $1`,
       [organizationId],
     );
 
     await pool.query(
       `DELETE FROM fee_invoices
-     WHERE organization_id = $1`,
+       WHERE organization_id = $1`,
       [organizationId],
     );
 
     await pool.query(
       `DELETE FROM students
-     WHERE organization_id = $1`,
+       WHERE organization_id = $1`,
       [organizationId],
     );
 
     await pool.query(
       `DELETE FROM users
-     WHERE organization_id = $1`,
+       WHERE organization_id = $1`,
       [organizationId],
     );
 
     await pool.query(
       `DELETE FROM organizations
-     WHERE id = $1`,
+       WHERE id = $1`,
       [organizationId],
     );
 
     organizationId = null;
 
     if (otherOrganizationId) {
+      await pool.query(
+        `DELETE FROM payment_adjustments WHERE organization_id = $1`,
+        [otherOrganizationId],
+      );
+
+      await pool.query(`DELETE FROM payments WHERE organization_id = $1`, [
+        otherOrganizationId,
+      ]);
+
       await pool.query(`DELETE FROM fee_invoices WHERE organization_id = $1`, [
         otherOrganizationId,
       ]);
@@ -244,22 +279,18 @@ describe("InvoiceService PostgreSQL integration", () => {
       [`Other Invoice Org ${randomUUID()}`],
     );
 
-    const otherOrganizationId = otherOrganizationResult.rows[0].id;
-
-    let otherStudentId;
+    const otherOrgId = otherOrganizationResult.rows[0].id;
 
     try {
       const otherStudent = await studentRepository.create({
-        organizationId: otherOrganizationId,
+        organizationId: otherOrgId,
         name: "Other Organization Student",
         admissionNumber: `OTHER-${randomUUID()}`,
       });
 
-      otherStudentId = otherStudent.id;
-
       await expect(
         invoiceService.createInvoice(
-          invoiceData({ studentId: otherStudentId }),
+          invoiceData({ studentId: otherStudent.id }),
           testUser(),
         ),
       ).rejects.toMatchObject({
@@ -276,12 +307,10 @@ describe("InvoiceService PostgreSQL integration", () => {
       expect(result.rows[0].count).toBe(0);
     } finally {
       await pool.query("DELETE FROM students WHERE organization_id = $1", [
-        otherOrganizationId,
+        otherOrgId,
       ]);
 
-      await pool.query("DELETE FROM organizations WHERE id = $1", [
-        otherOrganizationId,
-      ]);
+      await pool.query("DELETE FROM organizations WHERE id = $1", [otherOrgId]);
     }
   });
 
@@ -290,7 +319,6 @@ describe("InvoiceService PostgreSQL integration", () => {
 
     invoiceRepository.create = async (...args) => {
       await originalCreate(...args);
-
       throw new Error("Simulated failure after invoice insertion");
     };
 
@@ -311,6 +339,7 @@ describe("InvoiceService PostgreSQL integration", () => {
 
     expect(result.rows[0].count).toBe(0);
   });
+
   test("updates invoice description and due date", async () => {
     const invoice = await invoiceService.createInvoice(
       invoiceData(),
@@ -327,7 +356,7 @@ describe("InvoiceService PostgreSQL integration", () => {
     );
 
     expect(updated.description).toBe("Updated Tuition Fee");
-    expect(updated.due_date.toISOString().slice(0, 10)).toBe("2027-01-14");
+    expect(updated.due_date).toBe("2027-01-15");
     expect(updated.amount_due).toBe("1250.00");
   });
 
@@ -426,6 +455,191 @@ describe("InvoiceService PostgreSQL integration", () => {
     });
   });
 
+  describe("getInvoiceById", () => {
+    test("returns invoice details with zero payments", async () => {
+      const created = await invoiceService.createInvoice(
+        invoiceData(),
+        testUser(),
+      );
+
+      const result = await invoiceService.getInvoiceById(
+        created.id,
+        organizationId,
+      );
+
+      expect(result.id).toBe(created.id);
+      expect(result.student_name).toBe("Invoice Test Student");
+      expect(result.admission_number).toBeDefined();
+
+      expect(result.amount_due).toBe("1250.00");
+      expect(result.paid_amount).toBe("0");
+      expect(result.outstanding_amount).toBe("1250.00");
+      expect(result.payments).toEqual([]);
+    });
+
+    test("returns recorded payment amounts without applying adjustments", async () => {
+      const created = await invoiceService.createInvoice(
+        invoiceData(),
+        testUser(),
+      );
+
+      invoiceId = created.id;
+
+      const paymentResult = await createTestPayment({
+        amount: "500.00",
+      });
+
+      const payment = paymentResult.rows[0];
+
+      await createTestAdjustment({
+        paymentId: payment.id,
+        amountDelta: "-100.00",
+        adjustmentType: "correction",
+        reason: "Incorrect amount recorded",
+      });
+
+      const result = await invoiceService.getInvoiceById(
+        created.id,
+        organizationId,
+      );
+
+      expect(result.paid_amount).toBe("500.00");
+      expect(result.outstanding_amount).toBe("750.00");
+
+      expect(result.payments).toHaveLength(1);
+
+      expect(result.payments[0]).toMatchObject({
+        id: payment.id,
+        receipt_number: payment.receipt_number,
+        amount: "500.00",
+        payment_method: "upi",
+      });
+
+      // Adjustment records must not affect the invoice response.
+      expect(result.payments[0]).not.toHaveProperty("effective_amount");
+      expect(result.payments[0]).not.toHaveProperty("adjustments");
+    });
+
+    test("returns multiple payments in descending received date order", async () => {
+      const created = await invoiceService.createInvoice(
+        invoiceData(),
+        testUser(),
+      );
+
+      invoiceId = created.id;
+
+      await createTestPayment({
+        amount: "300.00",
+        receivedAt: new Date("2026-11-10T10:00:00Z"),
+      });
+
+      await createTestPayment({
+        amount: "200.00",
+        receivedAt: new Date("2026-11-15T10:00:00Z"),
+      });
+
+      const result = await invoiceService.getInvoiceById(
+        created.id,
+        organizationId,
+      );
+
+      expect(result.paid_amount).toBe("500.00");
+      expect(result.outstanding_amount).toBe("750.00");
+      expect(result.payments).toHaveLength(2);
+
+      expect(new Date(result.payments[0].received_at).toISOString()).toBe(
+        "2026-11-15T10:00:00.000Z",
+      );
+
+      expect(new Date(result.payments[1].received_at).toISOString()).toBe(
+        "2026-11-10T10:00:00.000Z",
+      );
+    });
+
+    test("does not return an invoice belonging to another organization", async () => {
+      const otherOrganization = await pool.query(
+        `INSERT INTO organizations (name)
+         VALUES ($1)
+         RETURNING id`,
+        [`Other Detail Org ${randomUUID()}`],
+      );
+
+      const otherOrgId = otherOrganization.rows[0].id;
+
+      try {
+        const otherUserResult = await pool.query(
+          `INSERT INTO users (
+            organization_id,
+            name,
+            email,
+            password_hash,
+            role
+          )
+          VALUES ($1, $2, $3, $4, $5)
+          RETURNING id`,
+          [
+            otherOrgId,
+            "Other Owner",
+            `detail-${randomUUID()}@test.local`,
+            "test-password-hash",
+            "owner",
+          ],
+        );
+
+        const otherStudent = await studentRepository.create({
+          organizationId: otherOrgId,
+          name: "Other Student",
+          admissionNumber: `OTHER-${randomUUID()}`,
+        });
+
+        const otherInvoice = await invoiceService.createInvoice(
+          {
+            studentId: otherStudent.id,
+            description: "Other Organization Invoice",
+            amountDue: "1000.00",
+            dueDate: "2026-12-15",
+          },
+          {
+            id: otherUserResult.rows[0].id,
+            organizationId: otherOrgId,
+          },
+        );
+
+        await expect(
+          invoiceService.getInvoiceById(otherInvoice.id, organizationId),
+        ).rejects.toMatchObject({
+          statusCode: 404,
+        });
+      } finally {
+        await pool.query(
+          `DELETE FROM payment_adjustments WHERE organization_id = $1`,
+          [otherOrgId],
+        );
+
+        await pool.query(`DELETE FROM payments WHERE organization_id = $1`, [
+          otherOrgId,
+        ]);
+
+        await pool.query(
+          `DELETE FROM fee_invoices WHERE organization_id = $1`,
+          [otherOrgId],
+        );
+
+        await pool.query(`DELETE FROM students WHERE organization_id = $1`, [
+          otherOrgId,
+        ]);
+
+        await pool.query(`DELETE FROM users WHERE organization_id = $1`, [
+          otherOrgId,
+        ]);
+
+        await pool.query(`DELETE FROM organizations WHERE id = $1`, [
+          otherOrgId,
+        ]);
+      }
+    });
+  });
+
   test("returns paginated invoices with correct metadata", async () => {
     for (let i = 1; i <= 5; i++) {
       await invoiceService.createInvoice(
@@ -447,6 +661,7 @@ describe("InvoiceService PostgreSQL integration", () => {
       totalPages: 3,
     });
   });
+
   test("filters invoices by lifecycle status", async () => {
     const first = await invoiceService.createInvoice(
       invoiceData({ description: "Active Invoice" }),
@@ -467,6 +682,7 @@ describe("InvoiceService PostgreSQL integration", () => {
     expect(result.invoices).toHaveLength(1);
     expect(result.invoices[0].id).toBe(first.id);
   });
+
   test("filters invoices by student", async () => {
     const first = await invoiceService.createInvoice(
       invoiceData({ description: "Student A Invoice" }),
@@ -494,6 +710,7 @@ describe("InvoiceService PostgreSQL integration", () => {
     expect(result.invoices).toHaveLength(1);
     expect(result.invoices[0].id).toBe(first.id);
   });
+
   test("filters invoices by due-date range", async () => {
     await invoiceService.createInvoice(
       invoiceData({ dueDate: "2026-11-05" }),
@@ -518,33 +735,32 @@ describe("InvoiceService PostgreSQL integration", () => {
     expect(result.invoices).toHaveLength(1);
     expect(result.invoices[0].id).toBe(expected.id);
   });
+
   test("does not return invoices belonging to another organization", async () => {
     const ownInvoice = await invoiceService.createInvoice(
       invoiceData(),
       testUser(),
     );
 
-    // Create another organization.
     const otherOrganization = await pool.query(
       `INSERT INTO organizations (name)
-     VALUES ($1)
-     RETURNING id`,
+       VALUES ($1)
+       RETURNING id`,
       [`Other Invoice Test ${randomUUID()}`],
     );
 
     otherOrganizationId = otherOrganization.rows[0].id;
 
-    // Create its owner.
     const otherUserResult = await pool.query(
       `INSERT INTO users (
-      organization_id,
-      name,
-      email,
-      password_hash,
-      role
-    )
-    VALUES ($1, $2, $3, $4, $5)
-    RETURNING id`,
+        organization_id,
+        name,
+        email,
+        password_hash,
+        role
+      )
+      VALUES ($1, $2, $3, $4, $5)
+      RETURNING id`,
       [
         otherOrganizationId,
         "Other Test Owner",
@@ -559,14 +775,12 @@ describe("InvoiceService PostgreSQL integration", () => {
       organizationId: otherOrganizationId,
     };
 
-    // Create its student.
     const otherStudent = await studentRepository.create({
       organizationId: otherOrganizationId,
       name: "Other Test Student",
       admissionNumber: `OTHER-${randomUUID()}`,
     });
 
-    // Create an invoice belonging to the second organization.
     await invoiceService.createInvoice(
       invoiceData({
         studentId: otherStudent.id,
@@ -575,7 +789,6 @@ describe("InvoiceService PostgreSQL integration", () => {
       otherUser,
     );
 
-    // Query using the first organization's ID.
     const result = await invoiceService.getInvoices(organizationId);
 
     expect(result.invoices).toHaveLength(1);

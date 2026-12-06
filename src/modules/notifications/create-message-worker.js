@@ -1,12 +1,21 @@
-
 const MessageWorker = require("./message.worker");
 const MockWhatsAppProvider = require("./providers/mock-whatsapp.provider");
 const env = require("../../config/env");
 
 function createWhatsAppProvider(options = {}) {
+  if (env.WHATSAPP_PROVIDER === "disabled") {
+    throw new Error(
+      "Cannot create MessageWorker when WHATSAPP_PROVIDER is disabled",
+    );
+  }
+
   // Allow tests or other callers to inject their own provider.
   if (options.whatsappProvider) {
     return options.whatsappProvider;
+  }
+
+  if (env.WHATSAPP_PROVIDER === "mock") {
+    return new MockWhatsAppProvider();
   }
 
   if (env.WHATSAPP_PROVIDER === "meta") {
@@ -21,7 +30,7 @@ function createWhatsAppProvider(options = {}) {
     });
   }
 
-  return new MockWhatsAppProvider();
+  throw new Error(`Unsupported WHATSAPP_PROVIDER: ${env.WHATSAPP_PROVIDER}`);
 }
 
 function createMessageWorker(container, options = {}) {

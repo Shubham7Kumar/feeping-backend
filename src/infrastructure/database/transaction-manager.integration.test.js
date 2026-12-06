@@ -1,4 +1,6 @@
+
 require("dotenv").config();
+
 const createTestPool = require("./createTestPool");
 const TransactionManager = require("./TransactionManager");
 
@@ -8,7 +10,6 @@ describe("TransactionManager - PostgreSQL integration", () => {
 
   beforeAll(() => {
     pool = createTestPool();
-
     transactionManager = new TransactionManager(pool);
   });
 
@@ -19,7 +20,7 @@ describe("TransactionManager - PostgreSQL integration", () => {
   });
 
   test("rolls back database changes when transaction fails", async () => {
-    const filename = `integration-test-${Date.now()}.sql`;
+    const filename = `integration-test-${Date.now()}`;
 
     await expect(
       transactionManager.execute(async (client) => {
@@ -44,12 +45,12 @@ describe("TransactionManager - PostgreSQL integration", () => {
   });
 
   test("commits database changes when transaction succeeds", async () => {
-    const filename = `integration-commit-${Date.now()}.sql`;
+    const filename = `integration-commit-${Date.now()}`;
 
     const result = await transactionManager.execute(async (client) => {
       await client.query(
         `INSERT INTO schema_migrations (filename)
-       VALUES ($1)`,
+         VALUES ($1)`,
         [filename],
       );
 
@@ -60,16 +61,16 @@ describe("TransactionManager - PostgreSQL integration", () => {
 
     const databaseResult = await pool.query(
       `SELECT filename
-     FROM schema_migrations
-     WHERE filename = $1`,
+       FROM schema_migrations
+       WHERE filename = $1`,
       [filename],
     );
 
     expect(databaseResult.rows).toHaveLength(1);
 
-    // Cleanup committed test data.
-    await pool.query("DELETE FROM schema_migrations WHERE filename = $1", [
-      filename,
-    ]);
+    await pool.query(
+      "DELETE FROM schema_migrations WHERE filename = $1",
+      [filename],
+    );
   });
 });

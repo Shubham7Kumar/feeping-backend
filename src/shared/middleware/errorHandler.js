@@ -1,18 +1,31 @@
 
 function errorHandler(err, req, res, next) {
-  const statusCode = err.statusCode || 500;
+  const rawStatusCode = err.statusCode;
 
-  if (statusCode >= 500) {
+  const statusCode =
+    Number.isInteger(rawStatusCode) &&
+    rawStatusCode >= 400 &&
+    rawStatusCode <= 599
+      ? rawStatusCode
+      : 500;
+
+  const isOperationalClientError =
+    err.isOperational === true &&
+    statusCode >= 400 &&
+    statusCode < 500;
+
+  if (!isOperationalClientError) {
     console.error(err);
   }
 
   res.status(statusCode).json({
     success: false,
-    message:
-      statusCode === 500
-        ? "Internal server error"
-        : err.message,
-    code: err.code || "INTERNAL_ERROR"
+    message: isOperationalClientError
+      ? err.message
+      : "Internal server error",
+    code: isOperationalClientError
+      ? err.code || "APPLICATION_ERROR"
+      : "INTERNAL_ERROR",
   });
 }
 

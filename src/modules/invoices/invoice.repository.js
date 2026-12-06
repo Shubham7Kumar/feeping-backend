@@ -3,7 +3,7 @@ class InvoiceRepository {
     this.pool = pool;
   }
 
-  async create(invoiceData,client=this.pool) {
+  async create(invoiceData, client = this.pool) {
     const {
       organizationId,
       studentId,
@@ -23,101 +23,192 @@ class InvoiceRepository {
             created_by
         )
         VALUES($1, $2, $3, $4, $5, $6)
-        RETURNING *
-    `
+        RETURNING
+           id,
+          organization_id,
+          student_id,
+          description,
+          amount_due,
+          due_date::text AS due_date,
+          lifecycle_status,
+          created_by,
+          created_at,
+          updated_at
+            `;
     const values = [
-        organizationId,
-        studentId,
-        description,
-        amountDue,
-        dueDate,
-        createdBy
-    ]
+      organizationId,
+      studentId,
+      description,
+      amountDue,
+      dueDate,
+      createdBy,
+    ];
 
-    const result = await client.query(query,values)
+    const result = await client.query(query, values);
     return result.rows[0];
   }
 
-async findAll(organizationId, filters = {}) {
-  const {
-    page = 1,
-    limit = 20,
-    status,
-    studentId,
-    dueFrom,
-    dueTo,
-  } = filters;
+  async findAll(organizationId, filters = {}) {
+    const { page = 1, limit = 20, status, studentId, dueFrom, dueTo } = filters;
 
-  const conditions = ["organization_id = $1"];
-  const values = [organizationId];
+    const conditions = ["i.organization_id = $1"];
+    const values = [organizationId];
 
-  const addCondition = (sql, value) => {
-    values.push(value);
-    conditions.push(sql.replace("?", `$${values.length}`));
-  };
+    const addCondition = (sql, value) => {
+      values.push(value);
+      conditions.push(sql.replace("?", `$${values.length}`));
+    };
 
-  if (status) {
-    addCondition("lifecycle_status = ?", status);
-  }
+    if (status) {
+      addCondition("i.lifecycle_status = ?", status);
+    }
 
-  if (studentId) {
-    addCondition("student_id = ?", studentId);
-  }
+    if (studentId) {
+      addCondition("i.student_id = ?", studentId);
+    }
 
-  if (dueFrom) {
-    addCondition("due_date >= ?::date", dueFrom);
-  }
+    if (dueFrom) {
+      addCondition("i.due_date >= ?::date", dueFrom);
+    }
 
-  if (dueTo) {
-    addCondition("due_date <= ?::date", dueTo);
-  }
+    if (dueTo) {
+      addCondition("i.due_date <= ?::date", dueTo);
+    }
 
-  const whereClause = conditions.join(" AND ");
+    const whereClause = conditions.join(" AND ");
 
-  const countQuery = `
+    // Count query uses the same tenant and filter conditions.
+    const countQuery = `
     SELECT COUNT(*)::int AS total
-    FROM fee_invoices
+    FROM fee_invoices i
     WHERE ${whereClause}
   `;
 
-  const countResult = await this.pool.query(countQuery, values);
-  const total = countResult.rows[0].total;
+    const countResult = await this.pool.query(countQuery, values);
+    const total = countResult.rows[0].total;
 
-  const offset = (page - 1) * limit;
+    const offset = (page - 1) * limit;
+    const dataValues = [...values, limit, offset];
 
-  const dataValues = [...values, limit, offset];
+    const dataQuery = `
+    WITH invoice_payment_totals AS (
+      SELECT
+        organization_id,
+        invoice_id,
+        SUM(amount) AS paid_amount
+      FROM payments
+      WHERE organization_id = $1
+      GROUP BY organization_id, invoice_id
+    )
 
-  const dataQuery = `
-    SELECT *
-    FROM fee_invoices
+    SELECT
+      i.*,
+      s.name AS student_name,
+      s.admission_number,
+      i.due_date::text AS due_date,
+
+      COALESCE(ipt.paid_amount, 0)::numeric(12, 2)::text AS paid_amount,
+
+      GREATEST(
+        i.amount_due - COALESCE(ipt.paid_amount, 0),
+        0
+      )::text AS outstanding_amount
+
+    FROM fee_invoices i
+
+    INNER JOIN students s
+      ON s.id = i.student_id
+     AND s.organization_id = i.organization_id
+
+    LEFT JOIN invoice_payment_totals ipt
+      ON ipt.invoice_id = i.id
+     AND ipt.organization_id = i.organization_id
+
     WHERE ${whereClause}
-    ORDER BY created_at DESC, id DESC
+
+    ORDER BY i.created_at DESC, i.id DESC
+
     LIMIT $${values.length + 1}
     OFFSET $${values.length + 2}
   `;
 
-  const dataResult = await this.pool.query(dataQuery, dataValues);
+    const dataResult = await this.pool.query(dataQuery, dataValues);
 
-  return {
-    invoices: dataResult.rows,
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
-    },
-  };
-}
+    return {
+      invoices: dataResult.rows,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
 
   async findById(id, organizationId, client = this.pool) {
     const query = `
-      SELECT *
-      FROM fee_invoices
-      WHERE id = $1 AND organization_id = $2
-      LIMIT 1
-    `;
+    SELECT
+      i.*,
+      i.due_date::text AS due_date,
+      s.name AS student_name,
+      s.admission_number,
+
+      COALESCE(
+        payment_summary.paid_amount,
+        0::numeric
+      )::text AS paid_amount,
+
+      GREATEST(
+        i.amount_due - COALESCE(
+          payment_summary.paid_amount,
+          0::numeric
+        ),
+        0::numeric
+      )::text AS outstanding_amount,
+
+      COALESCE(
+        payment_summary.payments,
+        '[]'::json
+      ) AS payments
+
+    FROM fee_invoices i
+
+    INNER JOIN students s
+      ON s.id = i.student_id
+     AND s.organization_id = i.organization_id
+
+    LEFT JOIN LATERAL (
+      SELECT
+        SUM(p.amount) AS paid_amount,
+
+        COALESCE(
+          json_agg(
+            json_build_object(
+              'id', p.id,
+              'receipt_number', p.receipt_number,
+              'amount', p.amount::text,
+              'payment_method', p.payment_method,
+              'received_at', p.received_at
+            )
+            ORDER BY p.received_at DESC, p.created_at DESC
+          ),
+          '[]'::json
+        ) AS payments
+
+      FROM payments p
+      WHERE p.organization_id = i.organization_id
+        AND p.invoice_id = i.id
+
+    ) payment_summary ON TRUE
+
+    WHERE i.id = $1
+      AND i.organization_id = $2
+
+    LIMIT 1
+  `;
 
     const result = await client.query(query, [id, organizationId]);
+
     return result.rows[0] || null;
   }
 
@@ -145,10 +236,7 @@ async findAll(organizationId, filters = {}) {
       ) AS has_payments
     `;
 
-    const result = await client.query(query, [
-      invoiceId,
-      organizationId
-    ]);
+    const result = await client.query(query, [invoiceId, organizationId]);
 
     return result.rows[0].has_payments;
   }
@@ -182,8 +270,18 @@ async findAll(organizationId, filters = {}) {
       SET ${updates.join(", ")}
       WHERE id = $${position++}
         AND organization_id = $${position}
-      RETURNING *
-    `;
+      RETURNING
+      id,
+      organization_id,
+      student_id,
+      description,
+      amount_due,
+      due_date::text AS due_date,
+      lifecycle_status,
+      created_by,
+      created_at,
+      updated_at
+      `;
 
     const result = await client.query(query, values);
     return result.rows[0] || null;
@@ -196,13 +294,22 @@ async findAll(organizationId, filters = {}) {
           updated_at = NOW()
       WHERE id = $1
         AND organization_id = $2
-      RETURNING *
+      RETURNING
+        id,
+        organization_id,
+        student_id,
+        description,
+        amount_due,
+        due_date::text AS due_date,
+        lifecycle_status,
+        created_by,
+        created_at,
+        updated_at
     `;
 
     const result = await client.query(query, [id, organizationId]);
     return result.rows[0] || null;
   }
-
 }
 
-module.exports = InvoiceRepository
+module.exports = InvoiceRepository;

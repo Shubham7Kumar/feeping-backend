@@ -1,3 +1,4 @@
+
 require("dotenv").config();
 
 const { randomUUID } = require("crypto");
@@ -133,6 +134,7 @@ describe("MessageWorker PostgreSQL integration", () => {
       },
       pool,
     );
+
     // Reset provider state for every test.
     worker.whatsappProvider = new MockWhatsAppProvider();
   });
@@ -211,17 +213,12 @@ describe("MessageWorker PostgreSQL integration", () => {
   });
 
   test("cancels a queued receipt when the latest consent is revoked", async () => {
-    // Record a newer consent revocation.
     await pool.query(
       `INSERT INTO whatsapp_consents (
-      organization_id,
-      student_id,
-      purpose,
-      action,
-      source,
-      recorded_by
-    )
-    VALUES ($1, $2, 'receipt', 'revoked', 'test-revocation', $3)`,
+        organization_id, student_id, purpose,
+        action, source, recorded_by
+      )
+      VALUES ($1, $2, 'receipt', 'revoked', 'test-revocation', $3)`,
       [organizationId, studentId, userId],
     );
 
@@ -238,8 +235,8 @@ describe("MessageWorker PostgreSQL integration", () => {
 
     const saved = await pool.query(
       `SELECT status, locked_by, locked_until
-     FROM whatsapp_messages
-     WHERE organization_id = $1`,
+       FROM whatsapp_messages
+       WHERE organization_id = $1`,
       [organizationId],
     );
 
@@ -249,48 +246,52 @@ describe("MessageWorker PostgreSQL integration", () => {
   });
 
   test("cancels a queued receipt when its invoice is cancelled", async () => {
-    // Cancel the invoice before the worker processes the message.
     await pool.query(
       `UPDATE fee_invoices
-     SET lifecycle_status = 'cancelled'
-     WHERE id = $1 AND organization_id = $2`,
+       SET lifecycle_status = 'cancelled'
+       WHERE id = $1 AND organization_id = $2`,
       [invoiceId, organizationId],
     );
 
-    const sendReceiptSpy = jest.spyOn(worker.whatsappProvider, "sendReceipt");
-
-    const results = await worker.processBatch();
-
-    expect(results).toEqual({
-      claimed: 1,
-      sent: 0,
-      cancelled: 1,
-      retried: 0,
-      failed: 0,
-      deliveryUnknown: 0,
-    });
-
-    expect(sendReceiptSpy).not.toHaveBeenCalled();
-
-    const saved = await pool.query(
-      `SELECT status, locked_by, locked_until
-     FROM whatsapp_messages
-     WHERE organization_id = $1`,
-      [organizationId],
+    const sendReceiptSpy = jest.spyOn(
+      worker.whatsappProvider,
+      "sendReceipt",
     );
 
-    expect(saved.rows[0].status).toBe("cancelled");
-    expect(saved.rows[0].locked_by).toBeNull();
-    expect(saved.rows[0].locked_until).toBeNull();
+    try {
+      const results = await worker.processBatch();
 
-    sendReceiptSpy.mockRestore();
+      expect(results).toEqual({
+        claimed: 1,
+        sent: 0,
+        cancelled: 1,
+        retried: 0,
+        failed: 0,
+        deliveryUnknown: 0,
+      });
+
+      expect(sendReceiptSpy).not.toHaveBeenCalled();
+
+      const saved = await pool.query(
+        `SELECT status, locked_by, locked_until
+         FROM whatsapp_messages
+         WHERE organization_id = $1`,
+        [organizationId],
+      );
+
+      expect(saved.rows[0].status).toBe("cancelled");
+      expect(saved.rows[0].locked_by).toBeNull();
+      expect(saved.rows[0].locked_until).toBeNull();
+    } finally {
+      sendReceiptSpy.mockRestore();
+    }
   });
 
   test("cancels a queued receipt when parent WhatsApp contact is missing", async () => {
     await pool.query(
       `UPDATE students
-     SET parent_whatsapp = NULL
-     WHERE id = $1 AND organization_id = $2`,
+       SET parent_whatsapp = NULL
+       WHERE id = $1 AND organization_id = $2`,
       [studentId, organizationId],
     );
 
@@ -307,8 +308,8 @@ describe("MessageWorker PostgreSQL integration", () => {
 
     const saved = await pool.query(
       `SELECT status
-     FROM whatsapp_messages
-     WHERE organization_id = $1`,
+       FROM whatsapp_messages
+       WHERE organization_id = $1`,
       [organizationId],
     );
 
@@ -335,14 +336,15 @@ describe("MessageWorker PostgreSQL integration", () => {
 
     const saved = await pool.query(
       `SELECT status, attempt_count, locked_by, next_attempt_at
-     FROM whatsapp_messages
-     WHERE organization_id = $1`,
+       FROM whatsapp_messages
+       WHERE organization_id = $1`,
       [organizationId],
     );
 
     expect(saved.rows[0].status).toBe("queued");
     expect(saved.rows[0].attempt_count).toBe(1);
     expect(saved.rows[0].locked_by).toBeNull();
+
     expect(new Date(saved.rows[0].next_attempt_at).getTime()).toBeGreaterThan(
       Date.now(),
     );
@@ -381,8 +383,8 @@ describe("MessageWorker PostgreSQL integration", () => {
 
     const saved = await pool.query(
       `SELECT status, attempt_count, locked_by, locked_until
-     FROM whatsapp_messages
-     WHERE organization_id = $1`,
+       FROM whatsapp_messages
+       WHERE organization_id = $1`,
       [organizationId],
     );
 
@@ -413,8 +415,8 @@ describe("MessageWorker PostgreSQL integration", () => {
 
     const result = await pool.query(
       `SELECT status, attempt_count, locked_by, locked_until
-   FROM whatsapp_messages
-   WHERE organization_id = $1`,
+       FROM whatsapp_messages
+       WHERE organization_id = $1`,
       [organizationId],
     );
 
@@ -443,10 +445,8 @@ describe("MessageWorker PostgreSQL integration", () => {
       return providerResponse;
     });
 
-    // Start processing the batch.
     const batchPromise = worker.processBatch();
 
-    // Wait until the WhatsApp provider request has started.
     await providerStarted;
 
     let poolClosed = false;
@@ -455,7 +455,6 @@ describe("MessageWorker PostgreSQL integration", () => {
       poolClosed = true;
     });
 
-    // Simulate the runner's graceful shutdown sequence.
     const shutdownPromise = (async () => {
       const results = await batchPromise;
 
@@ -464,12 +463,9 @@ describe("MessageWorker PostgreSQL integration", () => {
       return results;
     })();
 
-    // The provider is still waiting for a response.
-    // Therefore, shutdown must not close the pool.
     expect(closePool).not.toHaveBeenCalled();
     expect(poolClosed).toBe(false);
 
-    // Allow the WhatsApp provider to finish.
     releaseProvider({
       providerMessageId: "mock-graceful-shutdown-001",
     });
@@ -488,11 +484,10 @@ describe("MessageWorker PostgreSQL integration", () => {
     expect(closePool).toHaveBeenCalledTimes(1);
     expect(poolClosed).toBe(true);
 
-    // Verify the actual PostgreSQL message state.
     const saved = await pool.query(
       `SELECT status, provider_message_id, locked_by, locked_until
-     FROM whatsapp_messages
-     WHERE organization_id = $1`,
+       FROM whatsapp_messages
+       WHERE organization_id = $1`,
       [organizationId],
     );
 
@@ -523,6 +518,7 @@ describe("MessageWorker PostgreSQL integration", () => {
 
     expect(renewed).not.toBeNull();
     expect(renewed.id).toBe(message.id);
+
     expect(new Date(renewed.locked_until).getTime()).toBeGreaterThan(
       new Date(message.locked_until).getTime(),
     );
@@ -547,8 +543,8 @@ describe("MessageWorker PostgreSQL integration", () => {
 
       const savedMessage = await pool.query(
         `SELECT status, provider_message_id, locked_by, locked_until
-       FROM whatsapp_messages
-       WHERE organization_id = $1`,
+         FROM whatsapp_messages
+         WHERE organization_id = $1`,
         [organizationId],
       );
 
@@ -562,11 +558,98 @@ describe("MessageWorker PostgreSQL integration", () => {
     }
   });
 
+  // NEW TEST 1:
+  // Provider accepted the message, but the normal DB update threw.
+  test("recovers provider acceptance when markAsSent throws", async () => {
+    const markAsSentSpy = jest
+      .spyOn(messageRepository, "markAsSent")
+      .mockRejectedValueOnce(new Error("Database connection lost"));
+
+    const recoverySpy = jest.spyOn(
+      messageRepository,
+      "recordProviderAcceptance",
+    );
+
+    try {
+      const results = await worker.processBatch();
+
+      expect(results).toEqual({
+        claimed: 1,
+        sent: 1,
+        cancelled: 0,
+        retried: 0,
+        failed: 0,
+        deliveryUnknown: 0,
+      });
+
+      expect(markAsSentSpy).toHaveBeenCalledTimes(1);
+      expect(recoverySpy).toHaveBeenCalledTimes(1);
+
+      const saved = await pool.query(
+        `SELECT status, provider_message_id
+         FROM whatsapp_messages
+         WHERE organization_id = $1`,
+        [organizationId],
+      );
+
+      expect(saved.rows).toHaveLength(1);
+      expect(saved.rows[0].status).toBe("sent");
+      expect(saved.rows[0].provider_message_id).toMatch(/^mock-/);
+    } finally {
+      markAsSentSpy.mockRestore();
+      recoverySpy.mockRestore();
+    }
+  });
+
+  // NEW TEST 2:
+  // Both persistence attempts fail. A normal retry must never be scheduled.
+  test("does not retry when both provider acceptance persistence attempts throw", async () => {
+    const markAsSentSpy = jest
+      .spyOn(messageRepository, "markAsSent")
+      .mockRejectedValueOnce(new Error("Database unavailable"));
+
+    const recoverySpy = jest
+      .spyOn(messageRepository, "recordProviderAcceptance")
+      .mockRejectedValueOnce(new Error("Database unavailable"));
+
+    const deliveryUnknownSpy = jest.spyOn(
+      messageRepository,
+      "markDeliveryUnknown",
+    );
+
+    const retrySpy = jest.spyOn(
+      messageRepository,
+      "scheduleRetry",
+    );
+
+    try {
+      const results = await worker.processBatch();
+
+      expect(results).toEqual({
+        claimed: 1,
+        sent: 0,
+        cancelled: 0,
+        retried: 0,
+        failed: 0,
+        deliveryUnknown: 1,
+      });
+
+      expect(markAsSentSpy).toHaveBeenCalledTimes(1);
+      expect(recoverySpy).toHaveBeenCalledTimes(1);
+      expect(deliveryUnknownSpy).toHaveBeenCalledTimes(1);
+      expect(retrySpy).not.toHaveBeenCalled();
+    } finally {
+      markAsSentSpy.mockRestore();
+      recoverySpy.mockRestore();
+      deliveryUnknownSpy.mockRestore();
+      retrySpy.mockRestore();
+    }
+  });
+
   test("prevents stale worker from recording provider acceptance after ownership changes", async () => {
     const workerAId = "worker-a";
     const workerBId = "worker-b";
 
-    // Worker A claims the queued message.
     const [message] = await messageRepository.claimQueuedMessages({
       workerId: workerAId,
       batchSize: 1,
@@ -575,18 +658,16 @@ describe("MessageWorker PostgreSQL integration", () => {
 
     expect(message).toBeDefined();
 
-    // Simulate Worker B taking ownership after Worker A's lease expires.
     await pool.query(
       `UPDATE whatsapp_messages
-     SET
-       locked_by = $2,
-       locked_until = clock_timestamp() + INTERVAL '120 seconds'
-     WHERE id = $1
-       AND status = 'processing'`,
+       SET
+         locked_by = $2,
+         locked_until = clock_timestamp() + INTERVAL '120 seconds'
+       WHERE id = $1
+         AND status = 'processing'`,
       [message.id, workerBId],
     );
 
-    // Worker A tries to recover provider acceptance using its stale ownership.
     const accepted = await messageRepository.recordProviderAcceptance({
       messageId: message.id,
       workerId: workerAId,
@@ -595,11 +676,10 @@ describe("MessageWorker PostgreSQL integration", () => {
 
     expect(accepted).toBe(false);
 
-    // Worker B's ownership and message state must remain untouched.
     const saved = await pool.query(
       `SELECT status, locked_by, provider_message_id
-     FROM whatsapp_messages
-     WHERE id = $1`,
+       FROM whatsapp_messages
+       WHERE id = $1`,
       [message.id],
     );
 
@@ -697,22 +777,18 @@ describe("MessageWorker PostgreSQL integration", () => {
 
       const heartbeat = worker.startBatchHeartbeat([message]);
 
-      // First heartbeat starts.
       await jest.advanceTimersByTimeAsync(
         worker.heartbeatIntervalSeconds * 1000,
       );
 
       expect(renewSpy).toHaveBeenCalledTimes(1);
 
-      // Another interval passes while the first renewal is pending.
       await jest.advanceTimersByTimeAsync(
         worker.heartbeatIntervalSeconds * 1000,
       );
 
-      // Second renewal must not start.
       expect(renewSpy).toHaveBeenCalledTimes(1);
 
-      // Complete the first renewal.
       resolveRenewal(true);
 
       await heartbeat.stop();
@@ -754,14 +830,12 @@ describe("MessageWorker PostgreSQL integration", () => {
 
       const heartbeat = worker.startBatchHeartbeat([message]);
 
-      // First renewal fails.
       await jest.advanceTimersByTimeAsync(
         worker.heartbeatIntervalSeconds * 1000,
       );
 
       expect(heartbeat.getState(message.id)).toBe("unknown");
 
-      // Second renewal succeeds.
       await jest.advanceTimersByTimeAsync(
         worker.heartbeatIntervalSeconds * 1000,
       );
@@ -839,17 +913,15 @@ describe("MessageWorker PostgreSQL integration", () => {
         .mockImplementation(async (args) => {
           renewalCount++;
 
-          // First confirmation: Worker A still owns the lease.
           if (renewalCount === 1) {
             return originalRenewLease(args);
           }
 
-          // Before the second confirmation, Worker B takes ownership.
           if (renewalCount === 2) {
             await pool.query(
               `UPDATE whatsapp_messages
-           SET locked_by = $2
-           WHERE id = $1`,
+               SET locked_by = $2
+               WHERE id = $1`,
               [args.messageId, workerBId],
             );
 
@@ -859,7 +931,10 @@ describe("MessageWorker PostgreSQL integration", () => {
           return originalRenewLease(args);
         });
 
-      const sendReceiptSpy = jest.spyOn(worker.whatsappProvider, "sendReceipt");
+      const sendReceiptSpy = jest.spyOn(
+        worker.whatsappProvider,
+        "sendReceipt",
+      );
 
       try {
         const results = await worker.processBatch();
@@ -878,8 +953,8 @@ describe("MessageWorker PostgreSQL integration", () => {
 
         const saved = await pool.query(
           `SELECT status, locked_by, provider_message_id
-       FROM whatsapp_messages
-       WHERE organization_id = $1`,
+           FROM whatsapp_messages
+           WHERE organization_id = $1`,
           [organizationId],
         );
 

@@ -11,8 +11,8 @@ if (!["api", "worker"].includes(target)) {
   throw new Error("Usage: node scripts/start-staging.js api|worker");
 }
 
-// Validate staging URL against production and test DB identities.
-// No database connection is opened by this validation.
+// Validate staging URL against production, development and test DBs.
+// This validation does not open a database connection.
 createStagingPool.validate();
 
 // Override before importing application modules.
@@ -25,8 +25,11 @@ if (target === "api") {
   process.env.PORT = "5001";
 
   console.log("Starting FeePing STAGING API on port 5001...");
-  require("../src/server");
+
+  const startServer = require("../src/server");
+  startServer();
 } else {
   console.log("Starting FeePing STAGING Worker...");
+
   require("../src/worker");
 }

@@ -33,7 +33,7 @@ function createStudentRoutes(studentController, authenticate) {
     "/:id",
     authenticate,
     authorize("owner", "admin"),
-    validate(studentIdParamsSchema,"params"),
+    validate(studentIdParamsSchema, "params"),
     studentController.getStudentById,
   );
 

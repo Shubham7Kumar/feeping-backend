@@ -1,29 +1,6 @@
-
 const createPool = require("./createPool");
+const getDatabaseIdentity = require("./databaseIdentity");
 
-function getDatabaseIdentity(connectionString, label) {
-  let parsed;
-
-  try {
-    parsed = new URL(connectionString);
-  } catch {
-    throw new Error(`${label} must be a valid PostgreSQL URL`);
-  }
-
-  if (
-    !["postgres:", "postgresql:"].includes(parsed.protocol) ||
-    !parsed.hostname ||
-    !parsed.pathname.slice(1)
-  ) {
-    throw new Error(`${label} must be a valid PostgreSQL database URL`);
-  }
-
-  return [
-    parsed.hostname.toLowerCase(),
-    parsed.port || "5432",
-    decodeURIComponent(parsed.pathname.slice(1)),
-  ].join("|");
-}
 
 function validateStagingDatabase() {
   const stagingUrl = process.env.STAGING_DATABASE_URL;
@@ -38,17 +15,15 @@ function validateStagingDatabase() {
   );
 
   const protectedUrls = [
-    ["production", process.env.DATABASE_URL],
+    ["production", process.env.PRODUCTION_DATABASE_URL],
+    ["development", process.env.DATABASE_URL],
     ["test", process.env.TEST_DATABASE_URL],
   ];
 
   for (const [label, connectionString] of protectedUrls) {
     if (!connectionString) continue;
 
-    const protectedIdentity = getDatabaseIdentity(
-      connectionString,
-      label,
-    );
+    const protectedIdentity = getDatabaseIdentity(connectionString, label);
 
     if (stagingIdentity === protectedIdentity) {
       throw new Error(

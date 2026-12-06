@@ -10,6 +10,7 @@
     "migrate": "node scripts/migrate.js",
     "migrate:test": "node scripts/migrate.js test",
     "migrate:staging": "node scripts/migrate.js staging",
+    "migrate:production": "node scripts/migrate.js production",
     "start:staging:api": "node scripts/start-staging.js api",
     "start:staging:worker": "node scripts/start-staging.js worker"
   },

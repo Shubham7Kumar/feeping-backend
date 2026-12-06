@@ -1,37 +1,50 @@
-
 const express = require("express");
 
 const validate = require("../../shared/middleware/validate");
 
 const {
   registerSchema,
-  loginSchema
+  loginSchema,
+  updateProfileSchema,
 } = require("./auth.validation");
 
-function createAuthRoutes(authController,authenticate) {
+function createAuthRoutes(
+  authController,
+  authenticate,
+  { loginLimiter, registerLimiter, refreshLimiter } = {},
+) {
   const router = express.Router();
 
   router.post(
     "/register",
+    ...(registerLimiter ? [registerLimiter] : []),
     validate(registerSchema),
-    authController.register
+    authController.register,
   );
 
   router.post(
     "/login",
+    ...(loginLimiter ? [loginLimiter] : []),
     validate(loginSchema),
-    authController.login
+    authController.login,
   );
 
+  // Public route: authentication is performed using the refresh cookie.
   router.post(
-    "/logout",
-    authController.logout
+    "/refresh",
+    ...(refreshLimiter ? [refreshLimiter] : []),
+    authController.refresh,
   );
 
-  router.get(
+  router.post("/logout", authController.logout);
+
+  router.get("/me", authenticate, authController.me);
+
+  router.patch(
     "/me",
     authenticate,
-    authController.me
+    validate(updateProfileSchema),
+    authController.updateMe,
   );
 
   return router;

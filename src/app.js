@@ -6,9 +6,14 @@ const cookieParser = require("cookie-parser");
 const env = require("./config/env");
 const pool = require("./infrastructure/database/pool");
 const errorHandler = require("./shared/middleware/errorHandler");
-const { authRoutes, studentRoutes, invoiceRoutes, paymentRoutes, consentRoutes, webhookRoutes } = require("./container");
+const { authRoutes, studentRoutes, invoiceRoutes, paymentRoutes, consentRoutes, webhookRoutes, dashboardRoutes, organizationRoutes } = require("./container");
+const createValidateOrigin = require("./shared/middleware/validate-origin");
 
 const app = express();
+
+if (env.TRUST_PROXY_HOPS > 0) {
+  app.set("trust proxy", env.TRUST_PROXY_HOPS);
+}
 
 app.use(helmet());
 
@@ -28,6 +33,7 @@ app.use(
   })
 );
 app.use(cookieParser());
+app.use(createValidateOrigin(env.FRONTEND_URL));
 
 app.get("/api/v1/health",async(req,res) => {
     try {
@@ -52,6 +58,8 @@ app.use("/api/v1/invoices",invoiceRoutes);
 app.use("/api/v1/payments", paymentRoutes);
 app.use("/api/v1/consents", consentRoutes);
 app.use("/api/v1/webhooks", webhookRoutes);
+app.use("/api/v1/dashboard", dashboardRoutes);
+app.use("/api/v1/organizations", organizationRoutes);
 
 app.use(errorHandler);
 
