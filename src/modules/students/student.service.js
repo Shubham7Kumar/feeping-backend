@@ -26,13 +26,32 @@ class StudentService {
     }
 
     try {
-      return await this.studentRepository.create({
-        ...data,
-        name,
-        organizationId,
+      return await this.transactionManager.execute(async (client) => {
+        const admissionNumber =
+          await this.studentRepository.generateAdmissionNumber(
+            organizationId,
+            client,
+          );
+
+        if (!admissionNumber) {
+          throw new AppError(
+            "Organization not found",
+            404,
+            "ORGANIZATION_NOT_FOUND",
+          );
+        }
+
+        return this.studentRepository.create(
+          {
+            ...data,
+            name,
+            organizationId,
+            admissionNumber,
+          },
+          client,
+        );
       });
     } catch (error) {
-      // PostgreSQL 23505 = unique constraint violation.
       if (
         error.code === "23505" &&
         error.constraint === "students_organization_id_admission_number_key"
@@ -44,7 +63,6 @@ class StudentService {
         );
       }
 
-      // Do not hide unexpected database errors.
       throw error;
     }
   }
@@ -85,6 +103,14 @@ class StudentService {
         "Organization context is required",
         401,
         "ORGANIZATION_CONTEXT_REQUIRED",
+      );
+    }
+
+    if (Object.hasOwn(data, "admissionNumber")) {
+      throw new AppError(
+        "Admission number cannot be changed",
+        400,
+        "ADMISSION_NUMBER_IMMUTABLE",
       );
     }
 

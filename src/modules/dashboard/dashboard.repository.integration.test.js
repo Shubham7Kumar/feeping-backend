@@ -272,7 +272,7 @@ describe("DashboardRepository PostgreSQL integration", () => {
     });
 
     expect(summary.fees.collected).toBe("700.00");
-    expect(summary.fees.pending).toBe("1300.00");
+    expect(summary.fees.pending).toBe("1400.00");
 
     expect(summary.recentPayments).toHaveLength(1);
     expect(summary.recentPayments[0].amount).toBe("700.00");

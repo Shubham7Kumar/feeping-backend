@@ -117,15 +117,15 @@ class PaymentService {
         }
 
         // 5. Calculate outstanding balance exactly.
-        const recordedPaid =
-          await this.paymentRepository.getRecordedPaidAmount(
+        const effectivePaid =
+          await this.paymentRepository.getEffectivePaidAmount(
             invoiceId,
             user.organizationId,
             client,
           );
 
         const outstanding =
-          toCents(invoice.amount_due) - toCents(recordedPaid);
+          toCents(invoice.amount_due) - toCents(effectivePaid);
 
         const requestedAmount = toCents(normalizedAmount);
 

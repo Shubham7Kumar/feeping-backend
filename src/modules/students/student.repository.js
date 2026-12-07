@@ -3,7 +3,8 @@ class StudentRepository {
     this.pool = pool;
   }
 
-  async create(studentData) {
+  // Use the transaction client when provided; otherwise use the default pool.
+  async create(studentData, client = this.pool) {
     const {
       organizationId,
       name,
@@ -34,7 +35,7 @@ class StudentRepository {
       parentWhatsapp || null,
     ];
 
-    const result = await this.pool.query(query, values);
+    const result = await client.query(query, values);
 
     return result.rows[0];
 
@@ -42,6 +43,59 @@ class StudentRepository {
      * result.rows	    Returned database records
      * result.rows[0]	First returned record
      */
+  }
+
+  async generateAdmissionNumber(organizationId, client = this.pool) {
+    // Lock the organization row while reading its prefix and timezone.
+    // This keeps the generated number consistent with organization settings.
+    const organizationResult = await client.query(
+      `
+      SELECT
+        receipt_prefix,
+        EXTRACT(
+          YEAR FROM CURRENT_TIMESTAMP AT TIME ZONE timezone
+        )::INTEGER AS admission_year
+      FROM organizations
+      WHERE id = $1
+      FOR SHARE
+    `,
+      [organizationId],
+    );
+
+    const organization = organizationResult.rows[0];
+
+    if (!organization) {
+      return null;
+    }
+
+    // First number = 101.
+    // Subsequent requests atomically increment the existing counter.
+    const sequenceResult = await client.query(
+      `
+      INSERT INTO organization_admission_sequences (
+        organization_id,
+        admission_year,
+        last_sequence
+      )
+      VALUES ($1, $2, 101)
+      ON CONFLICT (organization_id, admission_year)
+      DO UPDATE SET
+        last_sequence =
+          organization_admission_sequences.last_sequence + 1,
+        updated_at = NOW()
+      RETURNING last_sequence
+    `,
+      [organizationId, organization.admission_year],
+    );
+
+    const sequence = sequenceResult.rows[0].last_sequence;
+
+    return [
+      "ADM",
+      organization.receipt_prefix,
+      String(sequence).padStart(3, "0"),
+      organization.admission_year,
+    ].join("-");
   }
 
   // async findById(id, organizationId) {
@@ -164,7 +218,6 @@ class StudentRepository {
   async update(id, organizationId, data, client = this.pool) {
     const allowedFields = {
       name: "name",
-      admissionNumber: "admission_number",
       parentName: "parent_name",
       parentWhatsapp: "parent_whatsapp",
     };

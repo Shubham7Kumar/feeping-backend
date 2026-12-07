@@ -403,7 +403,7 @@ describe("InvoiceService PostgreSQL integration", () => {
     expect(result.rows[0].amount_due).toBe("1250.00");
   });
 
-  test("cancels an invoice even when payment history exists", async () => {
+  test("rejects cancelling an invoice when payment history exists", async () => {
     const invoice = await invoiceService.createInvoice(
       invoiceData(),
       testUser(),
@@ -412,15 +412,26 @@ describe("InvoiceService PostgreSQL integration", () => {
     invoiceId = invoice.id;
     const payment = await createTestPayment();
 
-    const cancelled = await invoiceService.cancelInvoice(
-      invoice.id,
-      testUser(),
+    await expect(
+      invoiceService.cancelInvoice(invoice.id, testUser()),
+    ).rejects.toMatchObject({
+      code: "INVOICE_HAS_PAYMENT_HISTORY",
+      statusCode: 409,
+    });
+
+    const invoiceResult = await pool.query(
+      `SELECT lifecycle_status
+       FROM fee_invoices
+       WHERE id = $1`,
+      [invoice.id],
     );
 
-    expect(cancelled.lifecycle_status).toBe("cancelled");
+    expect(invoiceResult.rows[0].lifecycle_status).toBe("active");
 
     const paymentResult = await pool.query(
-      `SELECT * FROM payments WHERE id = $1`,
+      `SELECT amount
+       FROM payments
+       WHERE id = $1`,
       [payment.rows[0].id],
     );
 
@@ -477,7 +488,7 @@ describe("InvoiceService PostgreSQL integration", () => {
       expect(result.payments).toEqual([]);
     });
 
-    test("returns recorded payment amounts without applying adjustments", async () => {
+    test("returns adjustment-aware invoice balance while preserving recorded payment amounts", async () => {
       const created = await invoiceService.createInvoice(
         invoiceData(),
         testUser(),
@@ -503,8 +514,8 @@ describe("InvoiceService PostgreSQL integration", () => {
         organizationId,
       );
 
-      expect(result.paid_amount).toBe("500.00");
-      expect(result.outstanding_amount).toBe("750.00");
+      expect(result.paid_amount).toBe("400.00");
+      expect(result.outstanding_amount).toBe("850.00");
 
       expect(result.payments).toHaveLength(1);
 
@@ -793,6 +804,49 @@ describe("InvoiceService PostgreSQL integration", () => {
 
     expect(result.invoices).toHaveLength(1);
     expect(result.invoices[0].id).toBe(ownInvoice.id);
+  });
+
+  test("returns adjustment-aware balances in invoice listings", async () => {
+    const created = await invoiceService.createInvoice(
+      invoiceData(),
+      testUser(),
+    );
+
+    invoiceId = created.id;
+
+    const paymentResult = await createTestPayment({
+      amount: "500.00",
+    });
+
+    const payment = paymentResult.rows[0];
+
+    await createTestAdjustment({
+      paymentId: payment.id,
+      amountDelta: "-100.00",
+      adjustmentType: "correction",
+      reason: "Invoice listing balance regression test",
+    });
+
+    const listResult = await invoiceService.getInvoices(organizationId);
+
+    const listedInvoice = listResult.invoices.find(
+      (invoice) => invoice.id === created.id,
+    );
+
+    expect(listedInvoice).toBeDefined();
+    expect(listedInvoice.paid_amount).toBe("400.00");
+    expect(listedInvoice.outstanding_amount).toBe("850.00");
+
+    const detailResult = await invoiceService.getInvoiceById(
+      created.id,
+      organizationId,
+    );
+
+    // List and detail must report the same effective accounting balance.
+    expect(listedInvoice.paid_amount).toBe(detailResult.paid_amount);
+    expect(listedInvoice.outstanding_amount).toBe(
+      detailResult.outstanding_amount,
+    );
   });
 
   describe("Invoice list query validation", () => {

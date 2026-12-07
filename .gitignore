@@ -3,3 +3,7 @@
 !.env.example
 node_modules/
 coverage/
+
+# Ignore all Markdown documentation except README
+*.md
+!README.md

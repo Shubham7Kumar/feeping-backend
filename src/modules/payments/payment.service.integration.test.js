@@ -120,6 +120,11 @@ describe("PaymentService PostgreSQL integration", () => {
       organizationId,
     ]);
 
+    await pool.query(
+      "DELETE FROM payment_adjustments WHERE organization_id = $1",
+      [organizationId],
+    );
+
     await pool.query("DELETE FROM payments WHERE organization_id = $1", [
       organizationId,
     ]);
@@ -509,6 +514,76 @@ describe("PaymentService PostgreSQL integration", () => {
     );
 
     expect(auditResult.rows[0].count).toBe(0);
+  });
+
+  test("records payment using the adjustment-aware outstanding balance", async () => {
+    // 1. Record the initial payment of ₹700.
+    const firstPayment = await paymentService.recordPayment(
+      {
+        invoiceId,
+        amount: "700.00",
+        paymentMethod: "upi",
+        receivedAt: "2026-11-01T10:00:00.000Z",
+      },
+      testUser(),
+      randomUUID(),
+    );
+
+    // 2. Apply a negative ₹100 adjustment.
+    // Effective paid = ₹700 - ₹100 = ₹600.
+    // Outstanding = ₹1000 - ₹600 = ₹400.
+    await pool.query(
+      `INSERT INTO payment_adjustments (
+       organization_id,
+       payment_id,
+       amount_delta,
+       adjustment_type,
+       reason,
+       created_by
+     )
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        organizationId,
+        firstPayment.payment.id,
+        "-100.00",
+        "correction",
+        "Integration test adjustment",
+        userId,
+      ],
+    );
+
+    // 3. A payment of ₹400 should now be accepted.
+    const secondPayment = await paymentService.recordPayment(
+      {
+        invoiceId,
+        amount: "400.00",
+        paymentMethod: "cash",
+        receivedAt: "2026-11-02T10:00:00.000Z",
+      },
+      testUser(),
+      randomUUID(),
+    );
+
+    expect(secondPayment.alreadyProcessed).toBe(false);
+    expect(secondPayment.payment.amount).toBe("400.00");
+
+    // 4. Verify original recorded amount and effective balance separately.
+    const paymentRepository = new PaymentRepository(pool);
+
+    const recordedPaid = await paymentRepository.getRecordedPaidAmount(
+      invoiceId,
+      organizationId,
+      pool,
+    );
+
+    const effectivePaid = await paymentRepository.getEffectivePaidAmount(
+      invoiceId,
+      organizationId,
+      pool,
+    );
+
+    expect(recordedPaid).toBe("1100.00");
+    expect(Number(effectivePaid)).toBe(1000);
   });
 
   test("rejects reuse of idempotency key with different payment data", async () => {

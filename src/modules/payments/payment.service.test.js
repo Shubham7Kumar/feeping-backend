@@ -26,7 +26,7 @@ describe("PaymentService - recordPayment", () => {
     paymentRepository = {
       findByIdempotencyKey: jest.fn().mockResolvedValue(null),
       lockInvoice: jest.fn().mockResolvedValue(invoice),
-      getRecordedPaidAmount: jest.fn().mockResolvedValue("0.00"),
+      getEffectivePaidAmount: jest.fn().mockResolvedValue("0.00"),
       generateReceiptNumber: jest.fn().mockResolvedValue("FP-000001"),
       create: jest.fn().mockResolvedValue({
         id: "55555555-5555-4555-8555-555555555555",
@@ -133,6 +133,30 @@ describe("PaymentService - recordPayment", () => {
     });
 
     expect(paymentRepository.create).not.toHaveBeenCalled();
+  });
+
+  test("uses effective paid amount when validating outstanding balance", async () => {
+    paymentRepository.getEffectivePaidAmount.mockResolvedValue("9500.00");
+
+    const result = await service.recordPayment(
+      {
+        invoiceId: invoice.id,
+        amount: "500.00",
+        paymentMethod: "upi",
+      },
+      user,
+      "PAY-ADJUSTMENT-001",
+    );
+
+    expect(result.alreadyProcessed).toBe(false);
+
+    expect(paymentRepository.getEffectivePaidAmount).toHaveBeenCalledWith(
+      invoice.id,
+      user.organizationId,
+      expect.anything(),
+    );
+
+    expect(paymentRepository.create).toHaveBeenCalledTimes(1);
   });
   test("rejects the same idempotency key with a different request", async () => {
     const existingPayment = {

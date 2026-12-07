@@ -266,11 +266,11 @@ class PaymentRepository {
     return result.rows[0]?.recorded_paid ?? "0.00";
   }
 
-  //   Why separate methods?
-  //  - getRecordedPaidAmount() → active MVP payment flow.
-  //  - getEffectivePaidAmount() → dormant adjustment workflow.
-  //  - No accidental coupling between future adjustment functionality and current payment recording.
-
+  // Balance semantics:
+  // - getRecordedPaidAmount() returns actual recorded collections.
+  // - getEffectivePaidAmount() includes append-only adjustment deltas.
+  // - Payment recording must validate against effective outstanding balance.
+  // - Receipt records continue showing original recorded payment amounts.
 
   // Existing method: Used by the WhatsApp worker.
   // Keep its original signature unchanged.

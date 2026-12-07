@@ -1,22 +1,37 @@
-
 class DashboardRepository {
   constructor(pool) {
     this.pool = pool;
   }
 
   // All-time student and financial summary.
-  // Recorded payments are the source of truth.
+  // Recorded payments determine actual collections.
+  // Payment adjustments determine effective paid balances and outstanding fees.
   async getFinancialSummary(organizationId) {
     const query = `
-      WITH invoice_paid_totals AS (
-        SELECT
-          organization_id,
-          invoice_id,
-          SUM(amount) AS paid_amount
-        FROM payments
-        WHERE organization_id = $1
-        GROUP BY organization_id, invoice_id
-      )
+        WITH payment_adjustments_by_payment AS (
+          SELECT
+            organization_id,
+            payment_id,
+            SUM(amount_delta) AS total_delta
+          FROM payment_adjustments
+          WHERE organization_id = $1
+          GROUP BY organization_id, payment_id
+        ),
+
+        invoice_paid_totals AS (
+          SELECT
+            p.organization_id,
+            p.invoice_id,
+            SUM(
+              p.amount + COALESCE(ap.total_delta, 0)
+            ) AS paid_amount
+          FROM payments p
+          LEFT JOIN payment_adjustments_by_payment ap
+            ON ap.payment_id = p.id
+          AND ap.organization_id = p.organization_id
+          WHERE p.organization_id = $1
+          GROUP BY p.organization_id, p.invoice_id
+        )
 
       SELECT
         (

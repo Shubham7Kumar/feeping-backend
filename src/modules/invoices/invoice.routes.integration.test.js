@@ -1,4 +1,3 @@
-
 require("dotenv").config();
 
 const express = require("express");
@@ -127,30 +126,25 @@ describe("Invoice HTTP integration", () => {
         [organizationId],
       );
 
-      await pool.query(
-        `DELETE FROM payments WHERE organization_id = $1`,
-        [organizationId],
-      );
+      await pool.query(`DELETE FROM payments WHERE organization_id = $1`, [
+        organizationId,
+      ]);
 
-      await pool.query(
-        `DELETE FROM fee_invoices WHERE organization_id = $1`,
-        [organizationId],
-      );
+      await pool.query(`DELETE FROM fee_invoices WHERE organization_id = $1`, [
+        organizationId,
+      ]);
 
-      await pool.query(
-        `DELETE FROM students WHERE organization_id = $1`,
-        [organizationId],
-      );
+      await pool.query(`DELETE FROM students WHERE organization_id = $1`, [
+        organizationId,
+      ]);
 
-      await pool.query(
-        `DELETE FROM users WHERE organization_id = $1`,
-        [organizationId],
-      );
+      await pool.query(`DELETE FROM users WHERE organization_id = $1`, [
+        organizationId,
+      ]);
 
-      await pool.query(
-        `DELETE FROM organizations WHERE id = $1`,
-        [organizationId],
-      );
+      await pool.query(`DELETE FROM organizations WHERE id = $1`, [
+        organizationId,
+      ]);
     }
 
     if (otherOrganizationId) {
@@ -159,30 +153,25 @@ describe("Invoice HTTP integration", () => {
         [otherOrganizationId],
       );
 
-      await pool.query(
-        `DELETE FROM payments WHERE organization_id = $1`,
-        [otherOrganizationId],
-      );
+      await pool.query(`DELETE FROM payments WHERE organization_id = $1`, [
+        otherOrganizationId,
+      ]);
 
-      await pool.query(
-        `DELETE FROM fee_invoices WHERE organization_id = $1`,
-        [otherOrganizationId],
-      );
+      await pool.query(`DELETE FROM fee_invoices WHERE organization_id = $1`, [
+        otherOrganizationId,
+      ]);
 
-      await pool.query(
-        `DELETE FROM students WHERE organization_id = $1`,
-        [otherOrganizationId],
-      );
+      await pool.query(`DELETE FROM students WHERE organization_id = $1`, [
+        otherOrganizationId,
+      ]);
 
-      await pool.query(
-        `DELETE FROM users WHERE organization_id = $1`,
-        [otherOrganizationId],
-      );
+      await pool.query(`DELETE FROM users WHERE organization_id = $1`, [
+        otherOrganizationId,
+      ]);
 
-      await pool.query(
-        `DELETE FROM organizations WHERE id = $1`,
-        [otherOrganizationId],
-      );
+      await pool.query(`DELETE FROM organizations WHERE id = $1`, [
+        otherOrganizationId,
+      ]);
     }
 
     organizationId = null;
@@ -210,10 +199,7 @@ describe("Invoice HTTP integration", () => {
   });
 
   test("allows an authenticated owner to list invoices", async () => {
-    const response = await authenticatedRequest(
-      "get",
-      "/api/v1/invoices",
-    );
+    const response = await authenticatedRequest("get", "/api/v1/invoices");
 
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
@@ -371,6 +357,64 @@ describe("Invoice HTTP integration", () => {
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
     expect(response.body.data.lifecycle_status).toBe("cancelled");
+  });
+
+  test("rejects cancelling an invoice through HTTP when payment history exists", async () => {
+    const paymentResult = await pool.query(
+      `INSERT INTO payments (
+       organization_id,
+       invoice_id,
+       receipt_number,
+       amount,
+       payment_method,
+       received_at,
+       idempotency_key,
+       request_fingerprint,
+       recorded_by
+     )
+     VALUES ($1, $2, $3, $4, $5, NOW(), $6, $7, $8)
+     RETURNING id, amount`,
+      [
+        organizationId,
+        invoiceId,
+        `IT-${randomUUID()}`,
+        "500.00",
+        "upi",
+        randomUUID(),
+        "a".repeat(64),
+        userId,
+      ],
+    );
+
+    const payment = paymentResult.rows[0];
+
+    const response = await authenticatedRequest(
+      "post",
+      `/api/v1/invoices/${invoiceId}/cancel`,
+    );
+
+    expect(response.status).toBe(409);
+    expect(response.body.success).toBe(false);
+    expect(response.body.code).toBe("INVOICE_HAS_PAYMENT_HISTORY");
+
+    const invoiceResult = await pool.query(
+      `SELECT lifecycle_status
+     FROM fee_invoices
+     WHERE id = $1 AND organization_id = $2`,
+      [invoiceId, organizationId],
+    );
+
+    expect(invoiceResult.rows[0].lifecycle_status).toBe("active");
+
+    const savedPaymentResult = await pool.query(
+      `SELECT id, amount
+     FROM payments
+     WHERE id = $1 AND organization_id = $2`,
+      [payment.id, organizationId],
+    );
+
+    expect(savedPaymentResult.rows).toHaveLength(1);
+    expect(savedPaymentResult.rows[0].amount).toBe("500.00");
   });
 
   test("prevents another organization from retrieving an invoice", async () => {

@@ -40,6 +40,11 @@ const {
   refreshLimiter,
 } = require("./shared/middleware/auth-rate-limiters");
 
+const DuesController = require("./modules/dues/dues.controller");
+const DuesRepository = require("./modules/dues/dues.repository");
+const createDuesRoutes = require("./modules/dues/dues.routes");
+const DuesService = require("./modules/dues/dues.service");
+
 const authRepository = new AuthRepository(pool);
 const studentRepository = new StudentRepository(pool);
 const auditRepository = new AuditRepository(pool);
@@ -128,6 +133,12 @@ const dashboardRoutes = createDashboardRoutes(
   authenticate,
 );
 
+const duesRepository = new DuesRepository(pool);
+const duesService = new DuesService(duesRepository);
+const duesController = new DuesController(duesService);
+
+const duesRoutes = createDuesRoutes(duesController, authenticate);
+
 module.exports = {
   pool,
   studentRepository,
@@ -164,4 +175,8 @@ module.exports = {
   organizationController,
   organizationRoutes,
   refreshSessionRepository,
+  duesRepository,
+  duesService,
+  duesController,
+  duesRoutes,
 };

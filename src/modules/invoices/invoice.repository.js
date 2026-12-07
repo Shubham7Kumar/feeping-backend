@@ -91,15 +91,30 @@ class InvoiceRepository {
     const dataValues = [...values, limit, offset];
 
     const dataQuery = `
-    WITH invoice_payment_totals AS (
-      SELECT
-        organization_id,
-        invoice_id,
-        SUM(amount) AS paid_amount
-      FROM payments
-      WHERE organization_id = $1
-      GROUP BY organization_id, invoice_id
-    )
+        WITH payment_adjustments_by_payment AS (
+          SELECT
+            organization_id,
+            payment_id,
+            SUM(amount_delta) AS total_delta
+          FROM payment_adjustments
+          WHERE organization_id = $1
+          GROUP BY organization_id, payment_id
+        ),
+
+        invoice_payment_totals AS (
+          SELECT
+            p.organization_id,
+            p.invoice_id,
+            SUM(
+              p.amount + COALESCE(ap.total_delta, 0)
+            ) AS paid_amount
+          FROM payments p
+          LEFT JOIN payment_adjustments_by_payment ap
+            ON ap.payment_id = p.id
+          AND ap.organization_id = p.organization_id
+          WHERE p.organization_id = $1
+          GROUP BY p.organization_id, p.invoice_id
+        )
 
     SELECT
       i.*,
@@ -179,7 +194,9 @@ class InvoiceRepository {
 
     LEFT JOIN LATERAL (
       SELECT
-        SUM(p.amount) AS paid_amount,
+        SUM(
+          p.amount + COALESCE(pa.total_delta, 0)
+        ) AS paid_amount,
 
         COALESCE(
           json_agg(
@@ -196,6 +213,14 @@ class InvoiceRepository {
         ) AS payments
 
       FROM payments p
+
+      LEFT JOIN LATERAL (
+        SELECT SUM(pa.amount_delta) AS total_delta
+        FROM payment_adjustments pa
+        WHERE pa.payment_id = p.id
+          AND pa.organization_id = p.organization_id
+      ) pa ON TRUE
+
       WHERE p.organization_id = i.organization_id
         AND p.invoice_id = i.id
 

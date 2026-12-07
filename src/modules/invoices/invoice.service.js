@@ -183,6 +183,7 @@ class InvoiceService {
     });
   }
 
+
   async cancelInvoice(id, user) {
     const organizationId = user?.organizationId;
 
@@ -213,9 +214,25 @@ class InvoiceService {
         );
       }
 
+      const hasPaymentHistory =
+        await this.invoiceRepository.hasPaymentHistory(
+          id,
+          organizationId,
+          client,
+        );
+
+      if (hasPaymentHistory) {
+        throw new AppError(
+          "Invoice cannot be cancelled because payment history exists",
+          409,
+          "INVOICE_HAS_PAYMENT_HISTORY",
+        );
+      }
+
       return this.invoiceRepository.cancel(id, organizationId, client);
     });
   }
+
 }
 
 module.exports = InvoiceService;

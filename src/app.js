@@ -6,7 +6,7 @@ const cookieParser = require("cookie-parser");
 const env = require("./config/env");
 const pool = require("./infrastructure/database/pool");
 const errorHandler = require("./shared/middleware/errorHandler");
-const { authRoutes, studentRoutes, invoiceRoutes, paymentRoutes, consentRoutes, webhookRoutes, dashboardRoutes, organizationRoutes } = require("./container");
+const { authRoutes, studentRoutes, invoiceRoutes, paymentRoutes, consentRoutes, webhookRoutes, dashboardRoutes, organizationRoutes, duesRoutes } = require("./container");
 const createValidateOrigin = require("./shared/middleware/validate-origin");
 
 const app = express();
@@ -55,6 +55,7 @@ app.get("/api/v1/health",async(req,res) => {
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/students", studentRoutes);
 app.use("/api/v1/invoices",invoiceRoutes);
+app.use("/api/v1/dues", duesRoutes);
 app.use("/api/v1/payments", paymentRoutes);
 app.use("/api/v1/consents", consentRoutes);
 app.use("/api/v1/webhooks", webhookRoutes);

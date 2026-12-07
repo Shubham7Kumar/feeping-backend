@@ -1,14 +1,12 @@
 const { z } = require("zod");
 
-const createStudentSchema = z.object({
-  name: z.string().trim().min(1).max(150),
-
-  admissionNumber: z.string().trim().max(80).nullable().optional(),
-
-  parentName: z.string().trim().max(150).optional(),
-
-  parentWhatsapp: z.string().trim().max(20).optional(),
-});
+const createStudentSchema = z
+  .object({
+    name: z.string().trim().min(1).max(150),
+    parentName: z.string().trim().max(150).optional(),
+    parentWhatsapp: z.string().trim().max(20).optional(),
+  })
+  .strict();
 
 const studentListQuerySchema = z
   .object({
@@ -25,11 +23,7 @@ const studentListQuerySchema = z
 const updateStudentSchema = z
   .object({
     name: z.string().trim().min(1).max(150).optional(),
-
-    admissionNumber: z.string().trim().max(80).nullable().optional(),
-
     parentName: z.string().trim().max(150).nullable().optional(),
-
     parentWhatsapp: z.string().trim().max(20).nullable().optional(),
   })
   .strict()
